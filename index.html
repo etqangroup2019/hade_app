@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <base href="/hade_app/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="هَدْي - تنظيم اليوم بين الصلوات والعبادات والحياة اليومية">
+  <meta name="theme-color" content="#2563A8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E151D" media="(prefers-color-scheme: dark)">
+
+  <!-- iOS / Apple PWA meta tags & icons -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="هَدْي">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <title>هَدْي - خطة المسلم اليومية</title>
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background-color: #0E151D;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+    @media (prefers-color-scheme: light) {
+      html, body {
+        background-color: #F3F6FA;
+      }
+      #hade-loader-title {
+        color: #1B2430 !important;
+      }
+    }
+    #hade-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 9999;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #hade-loader img {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    }
+    #hade-loader-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #E6EDF5;
+    }
+    #hade-loader-spinner {
+      width: 26px;
+      height: 26px;
+      border: 3px solid rgba(37, 99, 168, 0.25);
+      border-top-color: #2563A8;
+      border-radius: 50%;
+      animation: hade-spin 0.8s linear infinite;
+    }
+    @keyframes hade-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div id="hade-loader">
+    <img src="icons/Icon-192.png" alt="هَدْي">
+    <div id="hade-loader-title">هَدْي</div>
+    <div id="hade-loader-spinner"></div>
+  </div>
+
+  <script>
+    (function () {
+      let deferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+      });
+
+      window.hadePwa = {
+        isNotificationSupported: function () {
+          return typeof window.Notification !== 'undefined';
+        },
+        isStandalone: function () {
+          return window.matchMedia('(display-mode: standalone)').matches ||
+            window.navigator.standalone === true;
+        },
+        canInstall: function () {
+          return deferredInstallPrompt !== null;
+        },
+        getNotificationPermission: function () {
+          if (typeof window.Notification === 'undefined') return 'unsupported';
+          return window.Notification.permission || 'default';
+        },
+        requestNotificationPermission: async function () {
+          if (typeof window.Notification === 'undefined') return 'unsupported';
+          try {
+            return await window.Notification.requestPermission();
+          } catch (_) {
+            return 'denied';
+          }
+        },
+        showNotification: async function (title, body, tag) {
+          if (typeof window.Notification === 'undefined') return false;
+          if (window.Notification.permission !== 'granted') return false;
+          const options = {
+            body: body || '',
+            icon: 'icons/Icon-192.png',
+            badge: 'icons/Icon-192.png',
+            tag: tag || 'hade_notif',
+            renotify: true,
+            dir: 'rtl',
+            lang: 'ar'
+          };
+          try {
+            if ('serviceWorker' in navigator) {
+              const reg = await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 1500); })
+              ]);
+              if (reg && typeof reg.showNotification === 'function') {
+                await reg.showNotification(title, options);
+                return true;
+              }
+            }
+            new window.Notification(title, options);
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
+        promptInstall: async function () {
+          if (!deferredInstallPrompt) return false;
+          try {
+            deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice;
+            deferredInstallPrompt = null;
+            return choice && choice.outcome === 'accepted';
+          } catch (_) {
+            return false;
+          }
+        },
+        downloadTextFile: function (filename, content) {
+          const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        },
+        reverseGeocode: async function (lat, lng) {
+          try {
+            const url = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' +
+              encodeURIComponent(lat) + '&longitude=' + encodeURIComponent(lng) + '&localityLanguage=ar';
+            const res = await fetch(url);
+            if (!res.ok) return '';
+            const data = await res.json();
+            const city = data.city || data.locality || data.principalSubdivision || '';
+            const country = data.countryName || '';
+            return city + '|' + country;
+          } catch (_) {
+            return '';
+          }
+        }
+      };
+
+      window.addEventListener('flutter-first-frame', function () {
+        const loader = document.getElementById('hade-loader');
+        if (loader) loader.remove();
+      });
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
