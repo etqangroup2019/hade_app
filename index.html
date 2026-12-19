@@ -23,6 +23,8 @@
 
   <title>هَدْي - خطة المسلم اليومية</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="dns-prefetch" href="https://www.gstatic.com">
 
   <style>
     html, body {
@@ -88,10 +90,47 @@
   <script>
     (function () {
       let deferredInstallPrompt = null;
+      let swRegistrationPromise = null;
+
       window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
         deferredInstallPrompt = e;
       });
+
+      // Register our real Service Worker (replaces Flutter's deprecated self-unregistering stub).
+      if ('serviceWorker' in navigator) {
+        swRegistrationPromise = navigator.serviceWorker
+          .register('./sw.js', { scope: './' })
+          .then(function (reg) {
+            return reg;
+          })
+          .catch(function (err) {
+            console.warn('SW registration failed:', err);
+            return null;
+          });
+      }
+
+      // Unlock Web Audio on first touch/click so iOS Safari permits alert sounds later.
+      function unlockAudioOnce() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            if (ctx.state === 'suspended') {
+              ctx.resume().catch(function () {});
+            }
+            const buffer = ctx.createBuffer(1, 1, 22050);
+            const src = ctx.createBufferSource();
+            src.buffer = buffer;
+            src.connect(ctx.destination);
+            src.start(0);
+          }
+        } catch (_) {}
+        window.removeEventListener('touchend', unlockAudioOnce);
+        window.removeEventListener('pointerdown', unlockAudioOnce);
+      }
+      window.addEventListener('touchend', unlockAudioOnce, { passive: true });
+      window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
 
       window.hadePwa = {
         isNotificationSupported: function () {
@@ -111,8 +150,13 @@
         requestNotificationPermission: async function () {
           if (typeof window.Notification === 'undefined') return 'unsupported';
           try {
-            return await window.Notification.requestPermission();
-          } catch (_) {
+            const perm = await window.Notification.requestPermission();
+            if (perm === 'granted' && swRegistrationPromise) {
+              await swRegistrationPromise;
+            }
+            return perm;
+          } catch (err) {
+            console.warn('Notification permission error:', err);
             return 'denied';
           }
         },
@@ -121,27 +165,45 @@
           if (window.Notification.permission !== 'granted') return false;
           const options = {
             body: body || '',
-            icon: 'icons/Icon-192.png',
-            badge: 'icons/Icon-192.png',
+            icon: './icons/Icon-192.png',
+            badge: './icons/Icon-192.png',
             tag: tag || 'hade_notif',
             renotify: true,
             dir: 'rtl',
-            lang: 'ar'
+            lang: 'ar',
+            data: { url: './' }
           };
           try {
             if ('serviceWorker' in navigator) {
-              const reg = await Promise.race([
-                navigator.serviceWorker.ready,
-                new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 1500); })
-              ]);
+              let reg = await navigator.serviceWorker.getRegistration('./');
+              if (!reg && swRegistrationPromise) {
+                reg = await swRegistrationPromise;
+              }
+              if (!reg) {
+                reg = await Promise.race([
+                  navigator.serviceWorker.ready,
+                  new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 4000); })
+                ]);
+              }
               if (reg && typeof reg.showNotification === 'function') {
                 await reg.showNotification(title, options);
                 return true;
               }
+              if (navigator.serviceWorker.controller) {
+                navigator.serviceWorker.controller.postMessage({
+                  type: 'SHOW_NOTIFICATION',
+                  title: title,
+                  body: body || '',
+                  tag: tag || 'hade_notif'
+                });
+                return true;
+              }
             }
+            // Fallback for desktop browsers without SW
             new window.Notification(title, options);
             return true;
-          } catch (_) {
+          } catch (err) {
+            console.warn('showNotification failed:', err);
             return false;
           }
         },
